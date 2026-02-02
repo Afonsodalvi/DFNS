@@ -25,9 +25,40 @@ fi
 echo "📝 Formatando chaves PEM para formato JSON-safe..."
 echo ""
 
-# Converter quebras de linha para \n e escapar aspas
-PRIVATE_KEY_JSON=$(cat "$PRIVATE_KEY_FILE" | sed ':a;N;$!ba;s/\n/\\n/g' | sed 's/"/\\"/g')
-PUBLIC_KEY_JSON=$(cat "$PUBLIC_KEY_FILE" | sed ':a;N;$!ba;s/\n/\\n/g' | sed 's/"/\\"/g')
+# Converter quebras de linha reais para a sequência literal "\n" (JSON-safe)
+# Nota: no macOS/BSD sed, o padrão s/\n/... pode falhar em alguns cenários.
+# Para ficar 100% portátil, usamos Python (preserva BEGIN/END e gera 1 linha).
+PRIVATE_KEY_JSON=$(python3 - "$PRIVATE_KEY_FILE" <<'PY'
+import sys
+
+path = sys.argv[1]
+with open(path, "r", encoding="utf-8") as f:
+    lines = f.read().splitlines()
+
+# Junta linhas com o literal \\n (JSON-safe para copiar/colar)
+# Assim, ao colar dentro de um JSON, você verá exatamente: -----BEGIN ...-----\\n...\\n-----END ...-----
+out = "\\\\n".join(lines)
+
+# Escapar aspas (por segurança, embora PEM normalmente não tenha)
+out = out.replace('"', '\\"')
+
+print(out)
+PY
+)
+
+PUBLIC_KEY_JSON=$(python3 - "$PUBLIC_KEY_FILE" <<'PY'
+import sys
+
+path = sys.argv[1]
+with open(path, "r", encoding="utf-8") as f:
+    lines = f.read().splitlines()
+
+out = "\\\\n".join(lines)
+out = out.replace('"', '\\"')
+
+print(out)
+PY
+)
 
 echo "✅ Chave Privada (formato JSON):"
 echo "---"

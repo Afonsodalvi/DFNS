@@ -7,6 +7,7 @@ import (
 	"io"
 	"net/http"
 	"os"
+	"regexp"
 	"strings"
 	"time"
 
@@ -23,13 +24,56 @@ func mustGetenv(key string) string {
 	return v
 }
 
+// Allow base64url segments with optional '=' padding.
+var jwtishRe = regexp.MustCompile(`^[A-Za-z0-9_-]+=*\.[A-Za-z0-9_-]+=*\.[A-Za-z0-9_-]+=*$`)
+
+func sanitizeJwtLikeToken(s string) string {
+	t := strings.TrimSpace(s)
+	if (strings.HasPrefix(t, "\"") && strings.HasSuffix(t, "\"")) || (strings.HasPrefix(t, "'") && strings.HasSuffix(t, "'")) {
+		t = strings.TrimSpace(t[1 : len(t)-1])
+	}
+	if strings.HasPrefix(strings.ToLower(t), "bearer ") {
+		t = strings.TrimSpace(t[len("bearer "):])
+	}
+	return t
+}
+
+func resolveDfnsAuthToken() string {
+	raw := mustGetenv("DFNS_AUTH_TOKEN")
+	token := sanitizeJwtLikeToken(raw)
+	if jwtishRe.MatchString(token) {
+		return token
+	}
+
+	// Convenience: allow DFNS_AUTH_TOKEN to be a file path containing the JWT (1 line).
+	// Also try common local filename defaults if the env var isn't a JWT (handy for onboarding).
+	for _, candidatePath := range []string{token, "./authToken", "authToken"} {
+		if candidatePath == "" {
+			continue
+		}
+		if _, err := os.Stat(candidatePath); err != nil {
+			continue
+		}
+		b, err := os.ReadFile(candidatePath)
+		if err != nil {
+			panic("failed reading DFNS_AUTH_TOKEN file: " + err.Error())
+		}
+		token2 := sanitizeJwtLikeToken(string(b))
+		if jwtishRe.MatchString(token2) {
+			return token2
+		}
+	}
+
+	panic("invalid DFNS_AUTH_TOKEN format: expected raw JWT (3 segments separated by '.'), or a file path containing that JWT")
+}
+
 func main() {
 	_ = godotenv.Load()
 
 	baseURL := mustGetenv("DFNS_BASE_URL")
 	orgID := mustGetenv("DFNS_ORG_ID")
 	serviceAccountID := mustGetenv("DFNS_SERVICE_ACCOUNT_ID")
-	authToken := mustGetenv("DFNS_AUTH_TOKEN")
+	authToken := resolveDfnsAuthToken()
 	credentialID := mustGetenv("DFNS_CREDENTIAL_ID")
 
 	privateKeyPem := mustGetenv("DFNS_PRIVATE_KEY_PEM")
